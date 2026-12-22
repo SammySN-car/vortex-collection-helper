@@ -363,8 +363,13 @@ class VortexBridge:
             pages[0]["webSocketDebuggerUrl"], timeout=30, suppress_origin=True)
         return self
 
-    def js(self, expr, timeout=30):
-        """Evaluate an expression in Vortex and return its value."""
+    def js(self, expr, timeout=30, _retried=False):
+        """Evaluate an expression in Vortex and return its value.
+
+        A dead socket is reconnected and the call retried exactly once. A
+        second failure is raised: retrying forever recursed without bound, and
+        a recv timeout re-ran click expressions against Vortex every time.
+        """
         if self.ws is None:
             self.connect()
         self._id += 1
@@ -387,8 +392,10 @@ class VortexBridge:
         except (websocket.WebSocketException, OSError):
             # Renderer restarted or socket died - reconnect once and retry.
             self.ws = None
+            if _retried:
+                raise
             self.connect()
-            return self.js(expr, timeout)
+            return self.js(expr, timeout, _retried=True)
 
     def ensure_hook(self):
         return self.js(JS_HOOK)

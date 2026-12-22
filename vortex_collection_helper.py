@@ -659,9 +659,16 @@ def make_logger(path):
 
     def log(msg):
         line = "[%s] %s" % (time.strftime("%H:%M:%S"), msg)
-        print(line, flush=True)
         fh.write(line + "\n")
         fh.flush()
+        # A console or redirect in a legacy code page (cp1252 when output is
+        # piped) cannot encode many mod names. Raising here used to turn a
+        # log line into a failed mod, so degrade the characters instead.
+        try:
+            print(line, flush=True)
+        except UnicodeEncodeError:
+            enc = getattr(sys.stdout, "encoding", None) or "ascii"
+            print(line.encode(enc, "replace").decode(enc), flush=True)
 
     return log
 

@@ -353,7 +353,7 @@ class VortexBridge:
         self._id = 0
 
     def connect(self):
-        """Constructs a URL using the stored port and retrieves a JSON list of targets. It filters this list to find targets of type page, raising a RuntimeError if no such targets exist. Finally, it establishes a WebSocket connection using the URL from the first page target and returns the instance."""
+        """Attach to the first page target Vortex exposes on its debug port."""
         url = "http://127.0.0.1:%d/json/list" % self.port
         with urllib.request.urlopen(url, timeout=5) as fh:
             targets = json.load(fh)

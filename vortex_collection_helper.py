@@ -71,13 +71,6 @@ except ImportError:
     sys.exit("Missing dependency: pip install playwright")
 
 
-# --------------------------------------------------------------------------
-# JavaScript that runs INSIDE Vortex's renderer
-# --------------------------------------------------------------------------
-
-# Intercept the function Vortex uses to open URLs. We keep the URL and return
-# a resolved promise WITHOUT calling the original, so your own browser is never
-# launched. Re-running is safe.
 def find_vortex_exe():
     """Locate Vortex.exe without assuming one machine's install folder.
 
@@ -106,10 +99,7 @@ def find_vortex_exe():
     return None
 
 
-# --------------------------------------------------------------------------
-# Optional: park the browser and Vortex on a virtual desktop of their own
-# --------------------------------------------------------------------------
-#
+# Optional: park the browser and Vortex on a virtual desktop of their own.
 # Windows has no documented API for creating a virtual desktop, so this rides
 # on the undocumented IVirtualDesktopManagerInternal through `pyvda`. Every
 # call is best effort: if Windows changes that interface, the run continues
@@ -181,7 +171,6 @@ def park_windows(profile, log):
     if not _PARK["enabled"]:
         return
     try:
-        import pyvda  # noqa: F401
         import psutil  # noqa: F401  (used by _cmdlines)
         from pyvda import AppView, VirtualDesktop
     except Exception:
@@ -221,7 +210,6 @@ def unpark_windows(log):
     if not _PARK["enabled"] or _PARK["desktop"] is None:
         return
     try:
-        import pyvda
         from pyvda import AppView, VirtualDesktop
     except Exception:
         return
@@ -254,6 +242,11 @@ def unpark_windows(log):
         _PARK["desktop"] = None
 
 
+# JavaScript that runs inside Vortex's renderer.
+
+# Intercept the function Vortex uses to open URLs. We keep the URL and return
+# a resolved promise WITHOUT calling the original, so your own browser is never
+# launched. Re-running is safe.
 JS_HOOK = r"""
 (() => {
   if (window.__vch_installed) return "already";
@@ -351,10 +344,6 @@ JS_TAKE_URLS = r"""
 """
 
 
-# --------------------------------------------------------------------------
-# Vortex side
-# --------------------------------------------------------------------------
-
 class VortexBridge:
     """Talks to Vortex's renderer over the Chrome DevTools protocol."""
 
@@ -423,10 +412,6 @@ class VortexBridge:
         raw = self.js(JS_TAKE_URLS)
         return json.loads(raw) if raw else []
 
-
-# --------------------------------------------------------------------------
-# Browser side
-# --------------------------------------------------------------------------
 
 class BrowserSide:
     """Owns one tab, reused and recycled."""
@@ -533,9 +518,7 @@ class BrowserSide:
             body = self.page.inner_text("body")
             if not body.strip():
                 return None
-            if "Log in" in body:
-                return False
-            return True
+            return "Log in" not in body
         except Exception:
             return None
 
@@ -606,12 +589,12 @@ class BrowserSide:
                     continue
                 log("  navigation failed twice (%s)" % first[:70])
                 return "fail"
-        return "fail"
 
     def do_download(self, url, log):
         """Open the mod page and click the free-tier 'Slow download' button.
 
         Returns: "ok" | "rate-limited" | "challenge" | "no-button" | "login"
+                 | "nav-failed" | "uncertain"
         """
         self._revive(log)
         nav = self._goto(url, log)
@@ -622,7 +605,7 @@ class BrowserSide:
         if "sign_in" in self.page.url:
             return "login"
 
-        title = (self.page.title() or "")
+        title = self.page.title() or ""
         if "Just a moment" in title or "Attention Required" in title:
             return "challenge"
 
@@ -663,10 +646,6 @@ class BrowserSide:
         except Exception:
             pass
 
-
-# --------------------------------------------------------------------------
-# Helpers
-# --------------------------------------------------------------------------
 
 def make_logger(path):
     fh = open(path, "a", encoding="utf-8")
@@ -802,10 +781,6 @@ def wait_handoff(mark, key, seconds, log):
         time.sleep(3)
     return False
 
-
-# --------------------------------------------------------------------------
-# Main
-# --------------------------------------------------------------------------
 
 def main():
     here = os.path.dirname(os.path.abspath(__file__))

@@ -730,7 +730,7 @@ def mod_key(url):
     m = re.search(r"/mods/(\d+)/files/(\d+)", url)          # nxm:// form
     if m:
         return (int(m.group(1)), int(m.group(2)))
-    m = re.search(r"/mods/(\d+)\?", url)                    # web page form
+    m = re.search(r"/mods/(\d+)/?(?:[?#]|$)", url)          # web page form
     f = re.search(r"[?&]file_id=(\d+)", url)
     if m and f:
         return (int(m.group(1)), int(f.group(1)))

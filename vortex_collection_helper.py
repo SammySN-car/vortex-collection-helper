@@ -882,21 +882,12 @@ def main():
     log("vortex: debug port %d reachable" % args.port)
 
     bridge = VortexBridge(args.port)
-    bridge.connect()
-    # A Vortex that was just launched has not exposed its renderer API yet.
-    # Retrying here keeps the hook honest instead of quietly relying on the
-    # per-mod retry and logging "no-api" at startup.
-    hook = bridge.ensure_hook()
-    for _ in range(20):
-        if hook != "no-api":
-            break
-        time.sleep(1)
-        hook = bridge.ensure_hook()
-    log("vortex: hooked openUrl -> %s" % hook)
-
+    try:
+        bridge.connect()
+    except Exception as exc:
+        log("vortex: could not attach to port %d (%s)" % (args.port, exc))
+        return 1
     browser = BrowserSide(args.profile, args.channel)
-    log("browser: profile %s" % args.profile)
-    browser.start()
 
     processed = skipped = failed = 0
     done_keys = set()
@@ -905,8 +896,25 @@ def main():
     last_fail = None
     since_recycle = 0
     started = time.time()
+    rc = 0
 
+    # Everything after the hook goes in here so that any way out - a browser
+    # that will not start, a failed login, Ctrl+C - restores openUrl. A hook
+    # left behind keeps Vortex from ever opening a URL until it is restarted.
     try:
+        # A Vortex that was just launched has not exposed its renderer API yet.
+        # Retrying here keeps the hook honest instead of quietly relying on the
+        # per-mod retry and logging "no-api" at startup.
+        hook = bridge.ensure_hook()
+        for _ in range(20):
+            if hook != "no-api":
+                break
+            time.sleep(1)
+            hook = bridge.ensure_hook()
+        log("vortex: hooked openUrl -> %s" % hook)
+
+        log("browser: profile %s" % args.profile)
+        browser.start()
         browser.ensure_login(log)
         park_windows(args.profile, log)
 
@@ -1089,6 +1097,9 @@ def main():
             % (processed, failed, skipped, mins))
     except KeyboardInterrupt:
         log("interrupted by user")
+    except RuntimeError as exc:
+        log("stopping: %s" % exc)
+        rc = 1
     finally:
         try:
             bridge.js(JS_UNHOOK)
@@ -1099,7 +1110,7 @@ def main():
         log("browser closed")
         unpark_windows(log)
 
-    return 0
+    return rc
 
 
 def handle_failure(args, log, name):

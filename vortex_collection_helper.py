@@ -457,7 +457,7 @@ class BrowserSide:
                 raise RuntimeError(
                     "the browser profile\n    %s\nis already open - another run "
                     "or browser window is using it.\nClose it and start again."
-                    % self.profile)
+                    % self.profile) from exc
             raise
         self.page = self.ctx.pages[0] if self.ctx.pages else self.ctx.new_page()
         self.page.set_default_timeout(30000)

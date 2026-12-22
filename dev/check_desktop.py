@@ -1,5 +1,8 @@
 ﻿"""Check desktop parking: launch the helper's browser, park it, come back."""
-import importlib.util, os, sys, time
+import importlib.util
+import os
+import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MOD = os.path.join(HERE, "..", "vortex_collection_helper.py")

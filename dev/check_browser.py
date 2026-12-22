@@ -1,5 +1,6 @@
 ﻿"""Check the browser side: launch, navigate, recycle the tab, close."""
-import importlib.util, os
+import importlib.util
+import os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MOD = os.path.join(HERE, "..", "vortex_collection_helper.py")

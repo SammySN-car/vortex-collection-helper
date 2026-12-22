@@ -1,5 +1,7 @@
 ﻿"""Check the Vortex side: attach, install the openUrl hook, read the prompt, restore."""
-import importlib.util, json, os
+import importlib.util
+import json
+import os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MOD = os.path.join(HERE, "..", "vortex_collection_helper.py")

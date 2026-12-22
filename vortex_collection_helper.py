@@ -71,13 +71,6 @@ except ImportError:
     sys.exit("Missing dependency: pip install playwright")
 
 
-# --------------------------------------------------------------------------
-# JavaScript that runs INSIDE Vortex's renderer
-# --------------------------------------------------------------------------
-
-# Intercept the function Vortex uses to open URLs. We keep the URL and return
-# a resolved promise WITHOUT calling the original, so your own browser is never
-# launched. Re-running is safe.
 def find_vortex_exe():
     """Locate Vortex.exe without assuming one machine's install folder.
 
@@ -106,10 +99,7 @@ def find_vortex_exe():
     return None
 
 
-# --------------------------------------------------------------------------
-# Optional: park the browser and Vortex on a virtual desktop of their own
-# --------------------------------------------------------------------------
-#
+# Optional: park the browser and Vortex on a virtual desktop of their own.
 # Windows has no documented API for creating a virtual desktop, so this rides
 # on the undocumented IVirtualDesktopManagerInternal through `pyvda`. Every
 # call is best effort: if Windows changes that interface, the run continues
@@ -181,7 +171,6 @@ def park_windows(profile, log):
     if not _PARK["enabled"]:
         return
     try:
-        import pyvda  # noqa: F401
         import psutil  # noqa: F401  (used by _cmdlines)
         from pyvda import AppView, VirtualDesktop
     except Exception:
@@ -221,7 +210,6 @@ def unpark_windows(log):
     if not _PARK["enabled"] or _PARK["desktop"] is None:
         return
     try:
-        import pyvda
         from pyvda import AppView, VirtualDesktop
     except Exception:
         return
@@ -254,6 +242,11 @@ def unpark_windows(log):
         _PARK["desktop"] = None
 
 
+# JavaScript that runs inside Vortex's renderer.
+
+# Intercept the function Vortex uses to open URLs. We keep the URL and return
+# a resolved promise WITHOUT calling the original, so your own browser is never
+# launched. Re-running is safe.
 JS_HOOK = r"""
 (() => {
   if (window.__vch_installed) return "already";
@@ -351,10 +344,6 @@ JS_TAKE_URLS = r"""
 """
 
 
-# --------------------------------------------------------------------------
-# Vortex side
-# --------------------------------------------------------------------------
-
 class VortexBridge:
     """Talks to Vortex's renderer over the Chrome DevTools protocol."""
 
@@ -364,7 +353,7 @@ class VortexBridge:
         self._id = 0
 
     def connect(self):
-        """Constructs a URL using the stored port and retrieves a JSON list of targets. It filters this list to find targets of type page, raising a RuntimeError if no such targets exist. Finally, it establishes a WebSocket connection using the URL from the first page target and returns the instance."""
+        """Attach to the first page target Vortex exposes on its debug port."""
         url = "http://127.0.0.1:%d/json/list" % self.port
         with urllib.request.urlopen(url, timeout=5) as fh:
             targets = json.load(fh)
@@ -375,8 +364,13 @@ class VortexBridge:
             pages[0]["webSocketDebuggerUrl"], timeout=30, suppress_origin=True)
         return self
 
-    def js(self, expr, timeout=30):
-        """Evaluate an expression in Vortex and return its value."""
+    def js(self, expr, timeout=30, _retried=False):
+        """Evaluate an expression in Vortex and return its value.
+
+        A dead socket is reconnected and the call retried exactly once. A
+        second failure is raised: retrying forever recursed without bound, and
+        a recv timeout re-ran click expressions against Vortex every time.
+        """
         if self.ws is None:
             self.connect()
         self._id += 1
@@ -399,8 +393,10 @@ class VortexBridge:
         except (websocket.WebSocketException, OSError):
             # Renderer restarted or socket died - reconnect once and retry.
             self.ws = None
+            if _retried:
+                raise
             self.connect()
-            return self.js(expr, timeout)
+            return self.js(expr, timeout, _retried=True)
 
     def ensure_hook(self):
         return self.js(JS_HOOK)
@@ -424,10 +420,6 @@ class VortexBridge:
         raw = self.js(JS_TAKE_URLS)
         return json.loads(raw) if raw else []
 
-
-# --------------------------------------------------------------------------
-# Browser side
-# --------------------------------------------------------------------------
 
 class BrowserSide:
     """Owns one tab, reused and recycled."""
@@ -466,7 +458,7 @@ class BrowserSide:
                 raise RuntimeError(
                     "the browser profile\n    %s\nis already open - another run "
                     "or browser window is using it.\nClose it and start again."
-                    % self.profile)
+                    % self.profile) from exc
             raise
         self.page = self.ctx.pages[0] if self.ctx.pages else self.ctx.new_page()
         self.page.set_default_timeout(30000)
@@ -534,9 +526,7 @@ class BrowserSide:
             body = self.page.inner_text("body")
             if not body.strip():
                 return None
-            if "Log in" in body:
-                return False
-            return True
+            return "Log in" not in body
         except Exception:
             return None
 
@@ -607,12 +597,12 @@ class BrowserSide:
                     continue
                 log("  navigation failed twice (%s)" % first[:70])
                 return "fail"
-        return "fail"
 
     def do_download(self, url, log):
         """Open the mod page and click the free-tier 'Slow download' button.
 
         Returns: "ok" | "rate-limited" | "challenge" | "no-button" | "login"
+                 | "nav-failed" | "uncertain"
         """
         self._revive(log)
         nav = self._goto(url, log)
@@ -623,7 +613,7 @@ class BrowserSide:
         if "sign_in" in self.page.url:
             return "login"
 
-        title = (self.page.title() or "")
+        title = self.page.title() or ""
         if "Just a moment" in title or "Attention Required" in title:
             return "challenge"
 
@@ -665,18 +655,21 @@ class BrowserSide:
             pass
 
 
-# --------------------------------------------------------------------------
-# Helpers
-# --------------------------------------------------------------------------
-
 def make_logger(path):
     fh = open(path, "a", encoding="utf-8")
 
     def log(msg):
         line = "[%s] %s" % (time.strftime("%H:%M:%S"), msg)
-        print(line, flush=True)
         fh.write(line + "\n")
         fh.flush()
+        # A console or redirect in a legacy code page (cp1252 when output is
+        # piped) cannot encode many mod names. Raising here used to turn a
+        # log line into a failed mod, so degrade the characters instead.
+        try:
+            print(line, flush=True)
+        except UnicodeEncodeError:
+            enc = getattr(sys.stdout, "encoding", None) or "ascii"
+            print(line.encode(enc, "replace").decode(enc), flush=True)
 
     return log
 
@@ -745,7 +738,7 @@ def mod_key(url):
     m = re.search(r"/mods/(\d+)/files/(\d+)", url)          # nxm:// form
     if m:
         return (int(m.group(1)), int(m.group(2)))
-    m = re.search(r"/mods/(\d+)\?", url)                    # web page form
+    m = re.search(r"/mods/(\d+)/?(?:[?#]|$)", url)          # web page form
     f = re.search(r"[?&]file_id=(\d+)", url)
     if m and f:
         return (int(m.group(1)), int(f.group(1)))
@@ -796,6 +789,8 @@ def saw_handoff(mark, key):
 
 
 def wait_handoff(mark, key, seconds, log):
+    if not key:
+        return False
     for _ in range(max(1, seconds // 3)):
         if saw_handoff(mark, key):
             log("  Vortex received the download")
@@ -804,9 +799,33 @@ def wait_handoff(mark, key, seconds, log):
     return False
 
 
-# --------------------------------------------------------------------------
-# Main
-# --------------------------------------------------------------------------
+def browser_round_trip(browser, url, key, mark, log, retry_wait=300):
+    """Open the mod page and click Slow download, retrying what can be retried.
+
+    Returns the final do_download status, with "uncertain" already resolved
+    against Vortex's log. Every attempt, including the retries after a login
+    or a rate limit, goes through that resolution: a retry whose navigation
+    was cancelled by the nxm:// handoff is a success, not a failure.
+    """
+    def attempt():
+        status = browser.do_download(url, log)
+        if status == "uncertain":
+            # The page cancelled the navigation. Vortex's own log is the
+            # authority on whether the handoff actually happened.
+            status = "ok" if wait_handoff(mark, key, 30, log) else "no-button"
+        return status
+
+    status = attempt()
+    if status == "login":
+        log("  session expired - log in again in the browser window")
+        browser.ensure_login(log)
+        status = attempt()
+    if status in ("challenge", "rate-limited"):
+        log("  %s - waiting %ds before retrying" % (status, retry_wait))
+        time.sleep(retry_wait)
+        status = attempt()
+    return status
+
 
 def main():
     here = os.path.dirname(os.path.abspath(__file__))
@@ -871,21 +890,12 @@ def main():
     log("vortex: debug port %d reachable" % args.port)
 
     bridge = VortexBridge(args.port)
-    bridge.connect()
-    # A Vortex that was just launched has not exposed its renderer API yet.
-    # Retrying here keeps the hook honest instead of quietly relying on the
-    # per-mod retry and logging "no-api" at startup.
-    hook = bridge.ensure_hook()
-    for _ in range(20):
-        if hook != "no-api":
-            break
-        time.sleep(1)
-        hook = bridge.ensure_hook()
-    log("vortex: hooked openUrl -> %s" % hook)
-
+    try:
+        bridge.connect()
+    except Exception as exc:
+        log("vortex: could not attach to port %d (%s)" % (args.port, exc))
+        return 1
     browser = BrowserSide(args.profile, args.channel)
-    log("browser: profile %s" % args.profile)
-    browser.start()
 
     processed = skipped = failed = 0
     done_keys = set()
@@ -894,8 +904,25 @@ def main():
     last_fail = None
     since_recycle = 0
     started = time.time()
+    rc = 0
 
+    # Everything after the hook goes in here so that any way out - a browser
+    # that will not start, a failed login, Ctrl+C - restores openUrl. A hook
+    # left behind keeps Vortex from ever opening a URL until it is restarted.
     try:
+        # A Vortex that was just launched has not exposed its renderer API yet.
+        # Retrying here keeps the hook honest instead of quietly relying on the
+        # per-mod retry and logging "no-api" at startup.
+        hook = bridge.ensure_hook()
+        for _ in range(20):
+            if hook != "no-api":
+                break
+            time.sleep(1)
+            hook = bridge.ensure_hook()
+        log("vortex: hooked openUrl -> %s" % hook)
+
+        log("browser: profile %s" % args.profile)
+        browser.start()
         browser.ensure_login(log)
         park_windows(args.profile, log)
 
@@ -904,7 +931,7 @@ def main():
         while True:
             try:
                 prompt = wait_for_prompt(bridge, log, args.idle_exit,
-                                         started_already=processed > 0)
+                                         started_already=processed + failed + skipped > 0)
                 if prompt is None:
                     log("no prompt for %ds - run looks finished" % args.idle_exit)
                     break
@@ -956,31 +983,18 @@ def main():
                     log("  cannot get Vortex past %d/%d - taking it again" % key)
 
                 # 2) do the browser round trip
-                status = browser.do_download(url, log)
-
-                if status == "uncertain":
-                    # The page cancelled the navigation. Vortex's own log is the
-                    # authority on whether the handoff actually happened.
-                    status = ("ok" if wait_handoff(log_off, key, 30, log)
-                              else "no-button")
-
-                if status == "login":
-                    log("  session expired - log in again in the browser window")
-                    browser.ensure_login(log)
-                    status = browser.do_download(url, log)
-
-                if status in ("challenge", "rate-limited"):
-                    wait_s = 300
-                    log("  %s - waiting %ds before retrying" % (status, wait_s))
-                    time.sleep(wait_s)
-                    status = browser.do_download(url, log)
+                status = browser_round_trip(browser, url, key, log_off, log)
 
                 if status != "ok":
                     log("  browser failed for this mod (%s)" % status)
                     log("  url: %s" % url)
                     failed += 1
-                    same_fail = same_fail + 1 if idx == last_fail else 1
-                    last_fail = idx
+                    # Count by the mod's real identity: the dialog index
+                    # flickers, and a changing index used to reset this count
+                    # so a mod that always fails was retried forever.
+                    fail_id = key or idx
+                    same_fail = same_fail + 1 if fail_id == last_fail else 1
+                    last_fail = fail_id
                     if same_fail >= 5:
                         # Nothing is advancing. Make Vortex move on instead of
                         # retrying the same mod forever.
@@ -1095,6 +1109,9 @@ def main():
             % (processed, failed, skipped, mins))
     except KeyboardInterrupt:
         log("interrupted by user")
+    except RuntimeError as exc:
+        log("stopping: %s" % exc)
+        rc = 1
     finally:
         try:
             bridge.js(JS_UNHOOK)
@@ -1105,7 +1122,7 @@ def main():
         log("browser closed")
         unpark_windows(log)
 
-    return 0
+    return rc
 
 
 def handle_failure(args, log, name):

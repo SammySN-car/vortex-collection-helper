@@ -781,12 +781,42 @@ def saw_handoff(mark, key):
 
 
 def wait_handoff(mark, key, seconds, log):
+    if not key:
+        return False
     for _ in range(max(1, seconds // 3)):
         if saw_handoff(mark, key):
             log("  Vortex received the download")
             return True
         time.sleep(3)
     return False
+
+
+def browser_round_trip(browser, url, key, mark, log, retry_wait=300):
+    """Open the mod page and click Slow download, retrying what can be retried.
+
+    Returns the final do_download status, with "uncertain" already resolved
+    against Vortex's log. Every attempt, including the retries after a login
+    or a rate limit, goes through that resolution: a retry whose navigation
+    was cancelled by the nxm:// handoff is a success, not a failure.
+    """
+    def attempt():
+        status = browser.do_download(url, log)
+        if status == "uncertain":
+            # The page cancelled the navigation. Vortex's own log is the
+            # authority on whether the handoff actually happened.
+            status = "ok" if wait_handoff(mark, key, 30, log) else "no-button"
+        return status
+
+    status = attempt()
+    if status == "login":
+        log("  session expired - log in again in the browser window")
+        browser.ensure_login(log)
+        status = attempt()
+    if status in ("challenge", "rate-limited"):
+        log("  %s - waiting %ds before retrying" % (status, retry_wait))
+        time.sleep(retry_wait)
+        status = attempt()
+    return status
 
 
 def main():
@@ -937,24 +967,7 @@ def main():
                     log("  cannot get Vortex past %d/%d - taking it again" % key)
 
                 # 2) do the browser round trip
-                status = browser.do_download(url, log)
-
-                if status == "uncertain":
-                    # The page cancelled the navigation. Vortex's own log is the
-                    # authority on whether the handoff actually happened.
-                    status = ("ok" if wait_handoff(log_off, key, 30, log)
-                              else "no-button")
-
-                if status == "login":
-                    log("  session expired - log in again in the browser window")
-                    browser.ensure_login(log)
-                    status = browser.do_download(url, log)
-
-                if status in ("challenge", "rate-limited"):
-                    wait_s = 300
-                    log("  %s - waiting %ds before retrying" % (status, wait_s))
-                    time.sleep(wait_s)
-                    status = browser.do_download(url, log)
+                status = browser_round_trip(browser, url, key, log_off, log)
 
                 if status != "ok":
                     log("  browser failed for this mod (%s)" % status)

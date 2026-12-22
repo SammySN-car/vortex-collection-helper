@@ -63,7 +63,8 @@ python vortex_collection_helper.py --profile "%LOCALAPPDATA%\ms-playwright-mcp\m
 - **Do not click around in Vortex.** No "Download manually", no "Skip mod", no
   browsing. The script drives those controls; you would fight it.
 - `openUrl` stays hooked for the whole run, so Vortex cannot open your browser
-  for anything else either. The hook is restored on exit, including Ctrl+C.
+  for anything else either. The hook is restored on exit, including Ctrl+C
+  and a browser that fails to start (the run then exits with code 1).
 - Everything is logged to `vortex_collection_helper.log` beside the script.
   That log contains live download keys - **do not commit or share it**.
 
@@ -162,6 +163,19 @@ Checked against the live app:
   matching key found, unrelated keys rejected, truncation recovery tested.
 - Virtual-desktop parking verified end to end on Windows `26H2` build
   `26300.9818`: create, cross-desktop move, stay put, return, remove.
+
+## Tests
+
+Offline tests cover URL parsing, handoff detection in `vortex.log`, the
+browser retry logic and the main loop's give-up rules against a scripted
+Vortex. They never start Vortex or a browser. CI runs them with ruff on
+Windows.
+
+```
+pip install -r requirements-dev.txt
+ruff check .
+python -m pytest -q
+```
 
 ## dev/
 

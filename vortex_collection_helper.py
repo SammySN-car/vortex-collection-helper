@@ -923,7 +923,7 @@ def main():
         while True:
             try:
                 prompt = wait_for_prompt(bridge, log, args.idle_exit,
-                                         started_already=processed > 0)
+                                         started_already=processed + failed + skipped > 0)
                 if prompt is None:
                     log("no prompt for %ds - run looks finished" % args.idle_exit)
                     break
@@ -981,8 +981,12 @@ def main():
                     log("  browser failed for this mod (%s)" % status)
                     log("  url: %s" % url)
                     failed += 1
-                    same_fail = same_fail + 1 if idx == last_fail else 1
-                    last_fail = idx
+                    # Count by the mod's real identity: the dialog index
+                    # flickers, and a changing index used to reset this count
+                    # so a mod that always fails was retried forever.
+                    fail_id = key or idx
+                    same_fail = same_fail + 1 if fail_id == last_fail else 1
+                    last_fail = fail_id
                     if same_fail >= 5:
                         # Nothing is advancing. Make Vortex move on instead of
                         # retrying the same mod forever.
